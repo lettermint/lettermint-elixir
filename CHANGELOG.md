@@ -1,5 +1,22 @@
 # Changelog
 
+## v2.4.0 - 2026-12-02
+
+### What's Changed
+
+* ci: add a ci job that sums up the pull request checks by @bjarn in https://github.com/lettermint/lettermint-elixir/pull/29
+* chore(deps): bump stefanzweifel/changelog-updater-action from 1.12.0 to 1.13.1 by @dependabot[bot] in https://github.com/lettermint/lettermint-elixir/pull/27
+* chore(deps): bump actions/create-github-app-token from 3.3.0 to 3.4.0 by @dependabot[bot] in https://github.com/lettermint/lettermint-elixir/pull/28
+* feat: update team API tokens by @bjarn in https://github.com/lettermint/lettermint-elixir/pull/30
+* feat: upgrade and rotate the DKIM key of a domain by @bjarn in https://github.com/lettermint/lettermint-elixir/pull/31
+* feat: manage the custom tracking domain of a project by @bjarn in https://github.com/lettermint/lettermint-elixir/pull/32
+* chore(deps): bump stefanzweifel/changelog-updater-action from 1.13.1 to 1.13.3 by @dependabot[bot] in https://github.com/lettermint/lettermint-elixir/pull/34
+* chore(deps-dev): bump ex_doc from 0.40.4 to 0.40.5 by @dependabot[bot] in https://github.com/lettermint/lettermint-elixir/pull/35
+* feat: support inbound malware quarantine, unmatched action and complaint rate by @bjarn in https://github.com/lettermint/lettermint-elixir/pull/36
+* feat: manage the inbound rules of a route by @bjarn in https://github.com/lettermint/lettermint-elixir/pull/37
+
+**Full Changelog**: https://github.com/lettermint/lettermint-elixir/compare/v2.3.0...v2.4.0
+
 ## v2.3.0 - 2026-10-30
 
 ### What's Changed
