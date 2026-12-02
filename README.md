@@ -331,7 +331,19 @@ created.data.token
 tracking.data.cname_target
 {:ok, _} = Lettermint.Projects.TrackingDomain.verify(lettermint, project.id)
 
+# An inbound route. inbound_unmatched_action decides what happens to messages that no
+# inbound rule matches: "spam_filter" (the default) lets the spam threshold decide,
+# "quarantine" holds them and "reject" refuses them during SMTP. Messages with malware are
+# quarantined unless inbound_quarantine_malware is false.
+{:ok, created_route} =
+  Lettermint.Routes.create(lettermint, project.id, %{
+    name: "Support",
+    route_type: "inbound",
+    inbound_settings: %{inbound_unmatched_action: "quarantine", inbound_quarantine_malware: true}
+  })
+
 {:ok, stats} = Lettermint.Stats.retrieve(lettermint, %{from: "2026-10-01", to: "2026-10-31"})
+stats.totals.complaint_rate # spam complaints per delivered email, or nil
 {:ok, html} = Lettermint.Messages.html(lettermint, "message-id")
 
 # Resend a message as a new message, to every original recipient or only some of them.
