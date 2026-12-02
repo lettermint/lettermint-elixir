@@ -56,6 +56,7 @@ defmodule Lettermint.MixProject do
           Lettermint.Projects.TrackingDomain,
           Lettermint.Projects.ApiTokens,
           Lettermint.Routes,
+          Lettermint.Routes.InboundRules,
           Lettermint.Stats,
           Lettermint.Suppressions,
           Lettermint.Team,

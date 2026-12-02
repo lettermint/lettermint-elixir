@@ -82,6 +82,13 @@ defmodule Lettermint.TeamAPITest do
       {"PUT /routes/{routeId}", &Routes.update(&1, "id1", %{name: "R"})},
       {"DELETE /routes/{routeId}", &Routes.delete(&1, "id1")},
       {"POST /routes/{routeId}/verify-inbound-domain", &Routes.verify_inbound_domain(&1, "id1")},
+      {"GET /routes/{routeId}/inbound-rules", &Routes.InboundRules.list(&1, "id1")},
+      {"POST /routes/{routeId}/inbound-rules",
+       &Routes.InboundRules.create(&1, "id1", %{action: "reject", senders: ["x.co"]})},
+      {"PATCH /routes/{routeId}/inbound-rules/{ruleId}",
+       &Routes.InboundRules.update(&1, "id1", "id2", %{position: 1})},
+      {"DELETE /routes/{routeId}/inbound-rules/{ruleId}",
+       &Routes.InboundRules.delete(&1, "id1", "id2")},
       {"GET /stats", &Stats.retrieve(&1, %{from: "2026-10-01", to: "2026-10-31"})},
       {"GET /suppressions", &Suppressions.list(&1)},
       {"POST /suppressions", &Suppressions.create(&1, %{value: "a@x.co"})},
@@ -132,15 +139,6 @@ defmodule Lettermint.TeamAPITest do
     ]
   end
 
-  # Operations of the generated table that have no public function yet: they are
-  # added by the next PR in this stack. Every other operation is checked strictly.
-  @pending [
-    "GET /routes/{routeId}/inbound-rules",
-    "POST /routes/{routeId}/inbound-rules",
-    "PATCH /routes/{routeId}/inbound-rules/{ruleId}",
-    "DELETE /routes/{routeId}/inbound-rules/{ruleId}"
-  ]
-
   # The stream functions of every paginated operation.
   defp streams do
     [
@@ -176,13 +174,12 @@ defmodule Lettermint.TeamAPITest do
 
     "/v1" <>
       String.replace(template, ~r/\{(\w+)\}/, fn segment ->
-        if segment =~ ~r/deliveryId|recordId|tokenId/, do: "id2", else: "id1"
+        if segment =~ ~r/deliveryId|recordId|ruleId|tokenId/, do: "id2", else: "id1"
       end)
   end
 
   test "every operation in the generated table is reachable through a public function" do
-    assert Enum.sort(Enum.map(calls(), &elem(&1, 0)) ++ @pending) ==
-             Lettermint.Operations.keys()
+    assert Enum.sort(Enum.map(calls(), &elem(&1, 0))) == Lettermint.Operations.keys()
 
     for {key, call} <- calls() do
       operation = Lettermint.Operations.fetch!(key)

@@ -342,6 +342,19 @@ tracking.data.cname_target
     inbound_settings: %{inbound_unmatched_action: "quarantine", inbound_quarantine_malware: true}
   })
 
+# Inbound rules: the first rule that matches the From address decides. "allow" skips the spam
+# threshold for senders that pass DMARC, or aligned DKIM or SPF; "reject" refuses the message
+# during SMTP. A domain also covers its subdomains.
+{:ok, rule} =
+  Lettermint.Routes.InboundRules.create(lettermint, created_route.data.id, %{
+    action: "allow",
+    senders: ["partner.example", "boss@example.com"]
+  })
+
+{:ok, _} = Lettermint.Routes.InboundRules.update(lettermint, created_route.data.id, rule.data.id, %{position: 1})
+{:ok, rules} = Lettermint.Routes.InboundRules.list(lettermint, created_route.data.id)
+{:ok, _} = Lettermint.Routes.InboundRules.delete(lettermint, created_route.data.id, rule.data.id)
+
 {:ok, stats} = Lettermint.Stats.retrieve(lettermint, %{from: "2026-10-01", to: "2026-10-31"})
 stats.totals.complaint_rate # spam complaints per delivered email, or nil
 {:ok, html} = Lettermint.Messages.html(lettermint, "message-id")
@@ -392,6 +405,7 @@ created.data.token
 | `Lettermint.Projects.TrackingDomain` | `retrieve`, `update`, `delete`, `verify` |
 | `Lettermint.Projects.ApiTokens` | `list(client, project_id)`, `iterate(client, project_id)`, `create(client, project_id, …)`, `delete(client, project_id, token_id)` |
 | `Lettermint.Routes` | `list(client, project_id)`, `iterate(client, project_id)`, `create(client, project_id, …)`, `retrieve`, `update`, `delete`, `verify_inbound_domain` |
+| `Lettermint.Routes.InboundRules` | `list(client, route_id)`, `create(client, route_id, …)`, `update(client, route_id, rule_id, …)`, `delete(client, route_id, rule_id)` |
 | `Lettermint.Stats` | `retrieve` |
 | `Lettermint.Suppressions` | `list`, `iterate`, `create`, `delete` |
 | `Lettermint.Team` | `retrieve`, `update`, `usage`, `roles`, `retrieve_role`, `create_role`, `update_role`, `delete_role`, `duplicate_role` |
