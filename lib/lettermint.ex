@@ -18,9 +18,9 @@ defmodule Lettermint do
       `Lettermint.Domains`, `Lettermint.Messages`, `Lettermint.Projects`,
       `Lettermint.Projects.ReportForwarding`,
       `Lettermint.Projects.TrackingDomain`, `Lettermint.Projects.ApiTokens`,
-      `Lettermint.Routes`, `Lettermint.Stats`, `Lettermint.Suppressions`,
-      `Lettermint.Team`, `Lettermint.Team.Members`, `Lettermint.Team.Invites`,
-      `Lettermint.Team.ApiTokens`, `Lettermint.Webhooks`,
+      `Lettermint.Routes`, `Lettermint.Routes.InboundRules`, `Lettermint.Stats`,
+      `Lettermint.Suppressions`, `Lettermint.Team`, `Lettermint.Team.Members`,
+      `Lettermint.Team.Invites`, `Lettermint.Team.ApiTokens`, `Lettermint.Webhooks`,
       `Lettermint.Webhooks.Deliveries`, and `analytics/3`,
       `analytics_pages/3` and `blocked_file_types/2` below;
     * `ping/2`, `Lettermint.Messages.reschedule/4` and

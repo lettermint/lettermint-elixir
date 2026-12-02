@@ -2048,6 +2048,224 @@ defmodule Lettermint.TransportTest do
     end
   end
 
+  describe "route inbound rules" do
+    defp inbound_rule(overrides \\ %{}) do
+      Map.merge(
+        %{
+          id: "rule-1",
+          position: 1,
+          action: "allow",
+          senders: [
+            %{type: "domain", value: "partner.example"},
+            %{type: "email", value: "boss@example.com"}
+          ],
+          last_matched_at: nil,
+          created_at: "2026-12-01T09:00:00Z"
+        },
+        overrides
+      )
+    end
+
+    test "routes.inbound_rules.list gets the rules in order" do
+      client =
+        team_client(
+          json(200, %{
+            data: [
+              inbound_rule(),
+              inbound_rule(%{
+                id: "rule-2",
+                position: 2,
+                action: "reject",
+                senders: [%{type: "domain", value: "spam.example"}],
+                last_matched_at: "2026-12-02T10:00:00Z"
+              })
+            ]
+          })
+        )
+
+      assert {:ok,
+              %Types.InboundRuleListResponse{
+                data: [
+                  %Types.InboundRule{
+                    id: "rule-1",
+                    position: 1,
+                    action: "allow",
+                    last_matched_at: nil,
+                    senders: [
+                      %Types.InboundRuleSender{type: "domain", value: "partner.example"},
+                      %Types.InboundRuleSender{type: "email", value: "boss@example.com"}
+                    ]
+                  },
+                  %Types.InboundRule{
+                    id: "rule-2",
+                    action: "reject",
+                    last_matched_at: "2026-12-02T10:00:00Z"
+                  }
+                ]
+              }} = Lettermint.Routes.InboundRules.list(client, "r 1", timeout: 5_000)
+
+      assert_receive {:request, request}
+      assert request.method == :get
+      assert path(request) == "/v1/routes/r%201/inbound-rules"
+      assert query(request) == nil
+      assert header(request, "authorization") == "Bearer " <> team_token()
+      assert header(request, "x-lettermint-token") == nil
+      assert request.body == nil
+      assert request.timeout == 5_000
+    end
+
+    test "routes.inbound_rules.create posts the rule and decodes the mutation response" do
+      client = team_client(json(201, %{data: inbound_rule(), message: "Inbound rule created."}))
+
+      assert {:ok,
+              %Types.InboundRuleMutationResponse{
+                message: "Inbound rule created.",
+                data: %Types.InboundRule{id: "rule-1", action: "allow", position: 1}
+              }} =
+               Lettermint.Routes.InboundRules.create(
+                 client,
+                 "r 1",
+                 %Types.CreateInboundRuleRequest{
+                   action: "allow",
+                   senders: ["partner.example", "boss@example.com"],
+                   position: 1
+                 },
+                 timeout: 5_000
+               )
+
+      assert_receive {:request, request}
+      assert request.method == :post
+      assert path(request) == "/v1/routes/r%201/inbound-rules"
+      assert header(request, "authorization") == "Bearer " <> team_token()
+      assert header(request, "idempotency-key") == nil
+      assert header(request, "content-type") == "application/json"
+      assert request.timeout == 5_000
+
+      assert Jason.decode!(request.body) == %{
+               "action" => "allow",
+               "senders" => ["partner.example", "boss@example.com"],
+               "position" => 1
+             }
+
+      assert {:ok, _} =
+               Lettermint.Routes.InboundRules.create(client, "r", %{
+                 action: "reject",
+                 senders: ["spam.example"]
+               })
+
+      assert_receive {:request, request}
+      assert Jason.decode!(request.body) == %{"action" => "reject", "senders" => ["spam.example"]}
+    end
+
+    test "routes.inbound_rules.update patches only the given fields" do
+      client =
+        team_client(
+          json(200, %{data: inbound_rule(%{position: 3}), message: "Inbound rule updated."})
+        )
+
+      assert {:ok,
+              %Types.InboundRuleMutationResponse{
+                message: "Inbound rule updated.",
+                data: %Types.InboundRule{id: "rule-1", position: 3}
+              }} =
+               Lettermint.Routes.InboundRules.update(
+                 client,
+                 "r 1",
+                 "rule/1",
+                 %Types.UpdateInboundRuleRequest{position: 3},
+                 timeout: 5_000
+               )
+
+      assert_receive {:request, request}
+      assert request.method == :patch
+      assert path(request) == "/v1/routes/r%201/inbound-rules/rule%2F1"
+      assert header(request, "authorization") == "Bearer " <> team_token()
+      assert header(request, "idempotency-key") == nil
+      assert header(request, "content-type") == "application/json"
+      assert request.timeout == 5_000
+      assert Jason.decode!(request.body) == %{"position" => 3}
+
+      assert {:ok, _} =
+               Lettermint.Routes.InboundRules.update(client, "r", "rule-1", %{
+                 action: "quarantine",
+                 senders: ["other.example"],
+                 position: 2
+               })
+
+      assert_receive {:request, request}
+
+      assert Jason.decode!(request.body) == %{
+               "action" => "quarantine",
+               "senders" => ["other.example"],
+               "position" => 2
+             }
+    end
+
+    test "routes.inbound_rules.delete deletes the rule" do
+      client = team_client(json(200, %{message: "Inbound rule deleted."}))
+
+      assert {:ok, %Types.MessageResponse{message: "Inbound rule deleted."}} =
+               Lettermint.Routes.InboundRules.delete(client, "r 1", "rule-1", timeout: 5_000)
+
+      assert_receive {:request, request}
+      assert request.method == :delete
+      assert path(request) == "/v1/routes/r%201/inbound-rules/rule-1"
+      assert header(request, "authorization") == "Bearer " <> team_token()
+      assert request.body == nil
+      assert request.timeout == 5_000
+    end
+
+    test "a duplicate sender is a ValidationError" do
+      body = %{
+        message: "The sender partner.example is already in another allow rule.",
+        errors: %{"senders.0" => ["The sender partner.example is already in another allow rule."]}
+      }
+
+      assert {:error,
+              %Lettermint.ValidationError{
+                status: 422,
+                message: "The sender partner.example is already in another allow rule.",
+                errors: %{"senders.0" => [_]}
+              }} =
+               Lettermint.Routes.InboundRules.create(team_client(json(422, body)), "r", %{
+                 action: "allow",
+                 senders: ["partner.example"]
+               })
+
+      assert {:error, %Lettermint.NotFoundError{status: 404}} =
+               Lettermint.Routes.InboundRules.list(
+                 team_client(json(404, %{message: "Not found."})),
+                 "r"
+               )
+    end
+
+    test "routes.inbound_rules validates the IDs and needs the team token" do
+      calls = [
+        {"list", "routeId", &Lettermint.Routes.InboundRules.list(&1, &2)},
+        {"create", "routeId",
+         &Lettermint.Routes.InboundRules.create(&1, &2, %{action: "reject", senders: ["x.co"]})},
+        {"update", "routeId", &Lettermint.Routes.InboundRules.update(&1, &2, "rule", %{})},
+        {"update", "ruleId", &Lettermint.Routes.InboundRules.update(&1, "r", &2, %{})},
+        {"delete", "routeId", &Lettermint.Routes.InboundRules.delete(&1, &2, "rule")},
+        {"delete", "ruleId", &Lettermint.Routes.InboundRules.delete(&1, "r", &2)}
+      ]
+
+      for {name, param, call} <- calls do
+        for id <- ["", ".", ".."] do
+          assert_raise Lettermint.ConfigError,
+                       ~r/routes.inbound_rules.#{name}: #{param}/,
+                       fn -> call.(team_client(), id) end
+        end
+
+        assert_raise Lettermint.ConfigError,
+                     ~r/routes.inbound_rules.#{name} needs :team_token/,
+                     fn -> call.(sending_client(), "r") end
+      end
+
+      refute_received {:request, _}
+    end
+  end
+
   describe "pagination" do
     defp pages(pages) do
       fn request ->
