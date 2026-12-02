@@ -1854,6 +1854,200 @@ defmodule Lettermint.TransportTest do
     end
   end
 
+  describe "inbound malware quarantine, unmatched action and complaint rate" do
+    defp inbound_route(overrides \\ %{}) do
+      Map.merge(
+        %{
+          id: "r",
+          name: "Support",
+          slug: "support",
+          route_type: "inbound",
+          inbound_spam_threshold: 5.0,
+          inbound_unmatched_action: "quarantine",
+          inbound_quarantine_malware: false
+        },
+        overrides
+      )
+    end
+
+    test "routes.create sends the malware quarantine and the unmatched action" do
+      client = team_client(json(201, %{data: inbound_route(), message: "Route created."}))
+
+      assert {:ok,
+              %Types.RouteMutationResponse{
+                message: "Route created.",
+                data: %Types.RouteData{
+                  route_type: "inbound",
+                  inbound_unmatched_action: "quarantine",
+                  inbound_quarantine_malware: false
+                }
+              }} =
+               Lettermint.Routes.create(
+                 client,
+                 "p 1",
+                 %Types.StoreRouteData{
+                   name: "Support",
+                   route_type: "inbound",
+                   inbound_quarantine_malware: false,
+                   inbound_unmatched_action: "quarantine"
+                 },
+                 timeout: 5_000
+               )
+
+      assert_receive {:request, request}
+      assert request.method == :post
+      assert path(request) == "/v1/projects/p%201/routes"
+      assert header(request, "authorization") == "Bearer " <> team_token()
+      assert header(request, "content-type") == "application/json"
+      assert request.timeout == 5_000
+
+      assert Jason.decode!(request.body) == %{
+               "name" => "Support",
+               "route_type" => "inbound",
+               "inbound_quarantine_malware" => false,
+               "inbound_unmatched_action" => "quarantine"
+             }
+
+      assert {:ok, _} =
+               Lettermint.Routes.create(client, "p", %{
+                 name: "Support",
+                 route_type: "inbound",
+                 inbound_settings: %{inbound_unmatched_action: "reject"}
+               })
+
+      assert_receive {:request, request}
+
+      assert Jason.decode!(request.body) == %{
+               "name" => "Support",
+               "route_type" => "inbound",
+               "inbound_settings" => %{"inbound_unmatched_action" => "reject"}
+             }
+
+      assert {:ok, _} =
+               Lettermint.Routes.create(client, "p", %Types.StoreRouteData{
+                 name: "Support",
+                 route_type: "inbound"
+               })
+
+      assert_receive {:request, request}
+      assert Jason.decode!(request.body) == %{"name" => "Support", "route_type" => "inbound"}
+    end
+
+    test "routes.update sends the malware quarantine and the unmatched action" do
+      client = team_client(json(200, %{data: inbound_route(), message: "Route updated."}))
+
+      assert {:ok, %Types.RouteMutationResponse{data: %Types.RouteData{id: "r"}}} =
+               Lettermint.Routes.update(client, "r 1", %Types.UpdateRouteData{
+                 inbound_quarantine_malware: true,
+                 inbound_unmatched_action: "spam_filter"
+               })
+
+      assert_receive {:request, request}
+      assert request.method == :put
+      assert path(request) == "/v1/routes/r%201"
+      assert header(request, "authorization") == "Bearer " <> team_token()
+
+      assert Jason.decode!(request.body) == %{
+               "inbound_quarantine_malware" => true,
+               "inbound_unmatched_action" => "spam_filter"
+             }
+
+      assert {:ok, _} =
+               Lettermint.Routes.update(client, "r", %Types.UpdateRouteData{
+                 inbound_settings: %Types.UpdateRouteInboundSettingsData{
+                   inbound_quarantine_malware: false,
+                   inbound_unmatched_action: "reject"
+                 }
+               })
+
+      assert_receive {:request, request}
+
+      assert Jason.decode!(request.body) == %{
+               "inbound_settings" => %{
+                 "inbound_quarantine_malware" => false,
+                 "inbound_unmatched_action" => "reject"
+               }
+             }
+
+      assert {:ok, _} = Lettermint.Routes.update(client, "r", %Types.UpdateRouteData{name: "S"})
+      assert_receive {:request, request}
+      assert Jason.decode!(request.body) == %{"name" => "S"}
+
+      assert {:error, %Lettermint.ValidationError{status: 422}} =
+               Lettermint.Routes.update(
+                 team_client(json(422, %{message: "Invalid.", errors: %{}})),
+                 "r",
+                 %{inbound_unmatched_action: "bounce"}
+               )
+    end
+
+    test "messages.retrieve decodes the malware that the scanner found" do
+      client =
+        team_client(
+          json(200, %{
+            id: "m",
+            type: "inbound",
+            status: "quarantined",
+            malware: %{
+              signatures: ["Win.Trojan.Agent-123", "Eicar-Signature"],
+              detections: [
+                %{
+                  signature: "Win.Trojan.Agent-123",
+                  kind: "trojan",
+                  platform: "win",
+                  family: "Agent"
+                },
+                %{signature: "Eicar-Signature", kind: "test", platform: nil, family: nil}
+              ]
+            }
+          })
+        )
+
+      assert {:ok, %Types.MessageData{id: "m", malware: malware}} =
+               Lettermint.Messages.retrieve(client, "m")
+
+      assert %Types.MessageMalwareData{
+               signatures: ["Win.Trojan.Agent-123", "Eicar-Signature"],
+               detections: [
+                 %Types.MessageMalwareDetectionData{
+                   signature: "Win.Trojan.Agent-123",
+                   kind: "trojan",
+                   platform: "win",
+                   family: "Agent"
+                 },
+                 %Types.MessageMalwareDetectionData{kind: "test", platform: nil, family: nil}
+               ]
+             } = malware
+
+      assert {:ok, %Types.MessageData{malware: :unset}} =
+               Lettermint.Messages.retrieve(team_client(json(200, %{id: "m"})), "m")
+
+      assert "inbound_malware_detected" in Types.MessageEventType.values()
+    end
+
+    test "stats.retrieve decodes the complaint rate when it is there" do
+      stats = fn totals ->
+        team_client(json(200, %{from: "2026-11-01", to: "2026-11-30", totals: totals, daily: []}))
+      end
+
+      query = %{from: "2026-11-01", to: "2026-11-30"}
+
+      assert {:ok, %Types.StatsData{totals: %Types.StatsTotalsData{complaint_rate: 0.002}}} =
+               Lettermint.Stats.retrieve(
+                 stats.(%{delivered: 1000, spam_complaints: 2, complaint_rate: 0.002}),
+                 query
+               )
+
+      assert {:ok, %Types.StatsData{totals: %Types.StatsTotalsData{complaint_rate: nil}}} =
+               Lettermint.Stats.retrieve(stats.(%{delivered: 0, complaint_rate: nil}), query)
+
+      assert {:ok,
+              %Types.StatsData{
+                totals: %Types.StatsTotalsData{delivered: 10, complaint_rate: :unset}
+              }} = Lettermint.Stats.retrieve(stats.(%{delivered: 10}), query)
+    end
+  end
+
   describe "pagination" do
     defp pages(pages) do
       fn request ->
