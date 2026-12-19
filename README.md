@@ -368,6 +368,11 @@ stats.totals.complaint_rate # spam complaints per delivered email, or nil
 # Resend a message as a new message, to every original recipient or only some of them.
 {:ok, resent} = Lettermint.Messages.resend(lettermint, "message-id", %{recipients: ["jane@example.com"]})
 
+# A test delivery: webhook.test without a body, or a sample of one of the webhook's events with
+# the address of your choice. Samples have "test": true and IDs that do not exist.
+{:ok, _} = Lettermint.Webhooks.test(lettermint, "webhook-id")
+{:ok, _} = Lettermint.Webhooks.test(lettermint, "webhook-id", %{event: "message.delivered", email: "jane@example.com"})
+
 # Send a webhook delivery's original payload to the webhook again now.
 {:ok, retry} = Lettermint.Webhooks.Deliveries.retry(lettermint, "webhook-id", "delivery-id")
 

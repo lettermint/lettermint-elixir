@@ -1381,6 +1381,105 @@ defmodule Lettermint.TransportTest do
     end
   end
 
+  describe "webhook test deliveries" do
+    defp queued, do: json(200, %{message: "Test webhook queued.", delivery_id: "del-1"})
+
+    test "webhooks.test without a body posts no body, with or without options" do
+      for call <- [
+            &Lettermint.Webhooks.test(&1, "w 1"),
+            &Lettermint.Webhooks.test(&1, "w 1", timeout: 5_000),
+            &Lettermint.Webhooks.test(&1, "w 1", []),
+            &Lettermint.Webhooks.test(&1, "w 1", nil, timeout: 5_000)
+          ] do
+        assert {:ok,
+                %Types.TestWebhookResponse{message: "Test webhook queued.", delivery_id: "del-1"}} =
+                 call.(team_client(queued()))
+
+        assert_receive {:request, request}
+        assert request.method == :post
+        assert path(request) == "/v1/webhooks/w%201/test"
+        assert header(request, "authorization") == "Bearer " <> team_token()
+        assert header(request, "x-lettermint-token") == nil
+        assert header(request, "idempotency-key") == nil
+        assert header(request, "content-type") == nil
+        assert request.body == nil
+      end
+
+      Lettermint.Webhooks.test(team_client(queued()), "w", timeout: 5_000)
+      assert_receive {:request, %{timeout: 5_000}}
+    end
+
+    test "webhooks.test sends the event and email of a sample as JSON" do
+      client = team_client(queued())
+
+      assert {:ok, %Types.TestWebhookResponse{delivery_id: "del-1"}} =
+               Lettermint.Webhooks.test(
+                 client,
+                 "w",
+                 %{event: "message.delivered", email: "jane@example.com"},
+                 timeout: 5_000
+               )
+
+      assert_receive {:request, request}
+      assert path(request) == "/v1/webhooks/w/test"
+      assert header(request, "content-type") == "application/json"
+      assert header(request, "authorization") == "Bearer " <> team_token()
+      assert request.timeout == 5_000
+
+      assert Jason.decode!(request.body) == %{
+               "event" => "message.delivered",
+               "email" => "jane@example.com"
+             }
+
+      assert {:ok, _} =
+               Lettermint.Webhooks.test(client, "w", %Types.TestWebhookData{
+                 event: "inbound.rejected"
+               })
+
+      assert_receive {:request, request}
+      assert Jason.decode!(request.body) == %{"event" => "inbound.rejected"}
+
+      assert {:ok, _} = Lettermint.Webhooks.test(client, "w", %Types.TestWebhookData{})
+      assert_receive {:request, request}
+      assert request.body == "{}"
+      assert header(request, "content-type") == "application/json"
+    end
+
+    test "webhooks.test validates its arguments before any request" do
+      assert_raise Lettermint.ConfigError, ~r/webhooks.test: the body must be a map/, fn ->
+        Lettermint.Webhooks.test(team_client(), "w", [event: "message.delivered"], timeout: 1_000)
+      end
+
+      assert_raise Lettermint.ConfigError, ~r/webhooks.test: unknown option :event/, fn ->
+        Lettermint.Webhooks.test(team_client(), "w", event: "message.delivered")
+      end
+
+      assert_raise Lettermint.ConfigError, ~r/webhooks.test: webhookId/, fn ->
+        Lettermint.Webhooks.test(team_client(), "..", %{event: "message.delivered"})
+      end
+
+      assert_raise Lettermint.ConfigError, ~r/webhooks.test needs :team_token/, fn ->
+        Lettermint.Webhooks.test(sending_client(), "w", %{event: "message.delivered"})
+      end
+
+      refute_received {:request, _}
+    end
+
+    test "webhooks.test maps 422 to a ValidationError" do
+      invalid = %{
+        message: "The email field must be a valid email address.",
+        errors: %{email: ["The email field must be a valid email address."]}
+      }
+
+      assert {:error,
+              %Lettermint.ValidationError{
+                status: 422,
+                errors: %{"email" => ["The email field must be a valid email address."]}
+              }} =
+               Lettermint.Webhooks.test(team_client(json(422, invalid)), "w", %{email: "nope"})
+    end
+  end
+
   describe "project tracking domain" do
     defp tracking_domain(overrides \\ %{}) do
       Map.merge(
