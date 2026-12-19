@@ -315,6 +315,12 @@ upgrade.data.dns_records # the CNAME records have verification_scope "migration"
 # Replace a managed DKIM key early. No DNS change is needed.
 {:ok, _} = Lettermint.Domains.rotate_dkim_key(lettermint, domain.id)
 
+# A domain that is not verified for 30 days becomes inactive (deactivated_at is set) and cannot
+# send. Reactivating it restarts verification. With managed DKIM it gets new DKIM CNAME records:
+# update them in your DNS. For an active domain nothing changes.
+{:ok, _} = Lettermint.Domains.reactivate(lettermint, domain.id)
+{:ok, domain} = Lettermint.Domains.retrieve(lettermint, domain.id, %{include: ["dnsRecords"]})
+
 {:ok, project} = Lettermint.Projects.create(lettermint, %{name: "Production"})
 project.api_token # the new project's sending token, shown once
 
@@ -398,7 +404,7 @@ created.data.token
 
 | Module | Functions |
 | --- | --- |
-| `Lettermint.Domains` | `list`, `iterate`, `create`, `retrieve`, `delete`, `verify_dns_records`, `verify_dns_record`, `update_projects`, `start_dkim_upgrade`, `cancel_dkim_upgrade`, `activate_dkim_upgrade`, `rotate_dkim_key` |
+| `Lettermint.Domains` | `list`, `iterate`, `create`, `retrieve`, `delete`, `verify_dns_records`, `verify_dns_record`, `update_projects`, `start_dkim_upgrade`, `cancel_dkim_upgrade`, `activate_dkim_upgrade`, `rotate_dkim_key`, `reactivate` |
 | `Lettermint.Messages` | `list`, `iterate`, `retrieve`, `events`, `iterate_events`, `source`, `html`, `text`, `reschedule`, `cancel`, `process`, `resend` |
 | `Lettermint.Projects` | `list`, `iterate`, `create`, `retrieve`, `update`, `delete`, `rotate_token` |
 | `Lettermint.Projects.ReportForwarding` | `retrieve`, `update`, `delete`, `verify`, `resend_code` |

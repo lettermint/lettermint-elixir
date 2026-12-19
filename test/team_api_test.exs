@@ -37,6 +37,7 @@ defmodule Lettermint.TeamAPITest do
       {"POST /domains/{domainId}/dkim/upgrade/activate",
        &Domains.activate_dkim_upgrade(&1, "id1")},
       {"POST /domains/{domainId}/dkim/rotate", &Domains.rotate_dkim_key(&1, "id1")},
+      {"POST /domains/{domainId}/reactivate", &Domains.reactivate(&1, "id1")},
       {"GET /messages", &Messages.list(&1)},
       {"GET /messages/{messageId}", &Messages.retrieve(&1, "id1")},
       {"GET /messages/{messageId}/events", &Messages.events(&1, "id1")},
