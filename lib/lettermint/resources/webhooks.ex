@@ -76,12 +76,47 @@ defmodule Lettermint.Webhooks do
     })
   end
 
-  @doc "Sends a `webhook.test` delivery."
-  @spec test(Client.t(), String.t(), keyword()) :: result(Types.TestWebhookResponse.t())
-  def test(%Client{} = client, webhook_id, options \\ []) do
+  @doc """
+  Sends a test delivery to the webhook.
+
+  Without a body (`test(client, webhook_id)` or
+  `test(client, webhook_id, timeout: 5_000)`), it sends a `webhook.test` event
+  and no request body. `body` (`t:Lettermint.Types.TestWebhookData.t/0` or a
+  map) chooses the sample:
+
+    * `event`: `"webhook.test"` or one of the webhook's events, such as
+      `"message.delivered"`, to send a sample of that event. Defaults to
+      `"webhook.test"`.
+    * `email`: the address to put in the sample: the recipient of an outbound
+      message event, the sender of an inbound event, or the suppressed address
+      of a suppression event. Ignored for events without an address.
+
+  A sample has the shape of the real event, sample values, `"test": true` and
+  IDs that do not exist. A body that the API does not accept, such as an
+  invalid `email`, returns a `Lettermint.ValidationError` (422).
+  """
+  @spec test(
+          Client.t(),
+          String.t(),
+          Types.TestWebhookData.t() | map() | keyword() | nil,
+          keyword()
+        ) :: result(Types.TestWebhookResponse.t())
+  def test(client, webhook_id, body \\ nil, options \\ [])
+
+  # test(client, webhook_id, options), as before the body argument: no body.
+  def test(%Client{} = client, webhook_id, options, []) when is_list(options),
+    do: test(client, webhook_id, nil, options)
+
+  def test(%Client{}, _webhook_id, body, _options) when is_list(body) do
+    raise Lettermint.ConfigError,
+          "webhooks.test: the body must be a map, for example %{event: \"message.delivered\"}; pass options such as :timeout in the last argument."
+  end
+
+  def test(%Client{} = client, webhook_id, body, options) do
     Transport.call(client, "POST /webhooks/{webhookId}/test", %{
       label: "webhooks.test",
       path: %{"webhookId" => webhook_id},
+      body: if(is_nil(body), do: :none, else: body),
       options: options
     })
   end
