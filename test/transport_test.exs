@@ -1164,6 +1164,223 @@ defmodule Lettermint.TransportTest do
     end
   end
 
+  describe "domain reactivation" do
+    defp reactivated_domain do
+      %{
+        id: "d 1",
+        domain: "acme.com",
+        dkim_mode: "managed_cname",
+        dkim_selector_prefix: "acme",
+        rotation_ready: false,
+        status_changed_at: "2026-12-01T09:00:00Z",
+        deactivated_at: nil,
+        dkim_transition: nil,
+        dns_records: [
+          %{
+            id: "r1",
+            type: "CNAME",
+            hostname: "acme1._domainkey",
+            fqdn: "acme1._domainkey.acme.com",
+            content: "acme1.dkim.lettermint.co",
+            status: "pending",
+            purpose: "dkim",
+            required_for_verification: true,
+            verified_at: nil,
+            last_checked_at: nil
+          }
+        ],
+        created_at: "2026-10-01T09:00:00Z"
+      }
+    end
+
+    test "domains.reactivate posts without a body with the team token and decodes the domain" do
+      client =
+        team_client(json(200, %{data: reactivated_domain(), message: "Domain reactivated."}))
+
+      assert {:ok,
+              %Types.DomainMutationResponse{
+                message: "Domain reactivated.",
+                data: %Types.DomainData{
+                  id: "d 1",
+                  dkim_mode: "managed_cname",
+                  dkim_selector_prefix: "acme",
+                  deactivated_at: nil,
+                  dns_records: [
+                    %Types.DomainDnsRecordData{type: "CNAME", hostname: "acme1._domainkey"}
+                  ]
+                }
+              }} = Lettermint.Domains.reactivate(client, "d 1", timeout: 5_000)
+
+      assert_receive {:request, request}
+      assert request.method == :post
+      assert path(request) == "/v1/domains/d%201/reactivate"
+      assert header(request, "authorization") == "Bearer " <> team_token()
+      assert header(request, "x-lettermint-token") == nil
+      assert header(request, "idempotency-key") == nil
+      assert header(request, "content-type") == nil
+      assert request.body == nil
+      assert request.timeout == 5_000
+    end
+
+    test "domains.reactivate validates the domain ID, needs the team token and rejects unknown options" do
+      for id <- ["", ".", ".."] do
+        assert_raise Lettermint.ConfigError, ~r/domains.reactivate: domainId/, fn ->
+          Lettermint.Domains.reactivate(team_client(), id)
+        end
+      end
+
+      assert_raise Lettermint.ConfigError, ~r/domains.reactivate needs :team_token/, fn ->
+        Lettermint.Domains.reactivate(sending_client(), "d")
+      end
+
+      assert_raise Lettermint.ConfigError,
+                   ~r/domains.reactivate: unknown option :idempotency_key/,
+                   fn ->
+                     Lettermint.Domains.reactivate(team_client(), "d", idempotency_key: "k")
+                   end
+
+      refute_received {:request, _}
+    end
+
+    test "domains.reactivate maps 422 to a ValidationError with the code, and 404 to a NotFoundError" do
+      unavailable = %{
+        message: "The domain cannot be reactivated.",
+        error: "DOMAIN_REACTIVATION_UNAVAILABLE"
+      }
+
+      assert {:error,
+              %Lettermint.ValidationError{
+                status: 422,
+                code: "DOMAIN_REACTIVATION_UNAVAILABLE",
+                message: "The domain cannot be reactivated."
+              }} = Lettermint.Domains.reactivate(team_client(json(422, unavailable)), "d")
+
+      assert {:error, %Lettermint.NotFoundError{status: 404}} =
+               Lettermint.Domains.reactivate(
+                 team_client(json(404, %{message: "Not found."})),
+                 "d"
+               )
+    end
+
+    test "checking the DNS records of an inactive domain maps 409 to a ConflictError" do
+      inactive = %{message: "The domain is inactive.", error: "DOMAIN_INACTIVE"}
+
+      assert {:error, %Lettermint.ConflictError{status: 409, code: "DOMAIN_INACTIVE"}} =
+               Lettermint.Domains.verify_dns_records(team_client(json(409, inactive)), "d")
+
+      assert {:error, %Lettermint.ConflictError{status: 409, code: "DOMAIN_INACTIVE"}} =
+               Lettermint.Domains.verify_dns_record(team_client(json(409, inactive)), "d", "r")
+    end
+
+    test "domains decode deactivated_at as a value, nil or :unset" do
+      domain = %{id: "d", domain: "acme.com", deactivated_at: "2026-12-01T09:00:00Z"}
+
+      assert {:ok, %Types.DomainData{deactivated_at: "2026-12-01T09:00:00Z"}} =
+               Lettermint.Domains.retrieve(team_client(json(200, domain)), "d")
+
+      assert {:ok, %Types.DomainData{deactivated_at: nil}} =
+               Lettermint.Domains.retrieve(
+                 team_client(json(200, %{domain | deactivated_at: nil})),
+                 "d"
+               )
+
+      assert {:ok, %Types.DomainData{deactivated_at: :unset, dkim_selector_prefix: :unset}} =
+               Lettermint.Domains.retrieve(
+                 team_client(json(200, Map.delete(domain, :deactivated_at))),
+                 "d"
+               )
+
+      page = %{data: [domain, %{domain | deactivated_at: nil}, %{id: "d2"}], next_cursor: nil}
+
+      assert {:ok,
+              %{
+                data: [
+                  %Types.DomainListData{deactivated_at: "2026-12-01T09:00:00Z"},
+                  %Types.DomainListData{deactivated_at: nil},
+                  %Types.DomainListData{deactivated_at: :unset}
+                ]
+              }} = Lettermint.Domains.list(team_client(json(200, page)))
+    end
+
+    test "domains.create sends dkim_selector_prefix from a struct or a map, and leaves it out when unset" do
+      client =
+        team_client(json(201, %{id: "d", domain: "acme.com", dkim_selector_prefix: "acme"}))
+
+      assert {:ok, %Types.DomainData{dkim_selector_prefix: "acme"}} =
+               Lettermint.Domains.create(client, %Types.StoreDomainData{
+                 domain: "acme.com",
+                 dkim_selector_prefix: "acme"
+               })
+
+      assert_receive {:request, request}
+
+      assert Jason.decode!(request.body) == %{
+               "domain" => "acme.com",
+               "dkim_selector_prefix" => "acme"
+             }
+
+      assert {:ok, _} =
+               Lettermint.Domains.create(client, %{
+                 domain: "acme.com",
+                 dkim_selector_prefix: "acme"
+               })
+
+      assert_receive {:request, request}
+
+      assert Jason.decode!(request.body) == %{
+               "domain" => "acme.com",
+               "dkim_selector_prefix" => "acme"
+             }
+
+      assert {:ok, _} =
+               Lettermint.Domains.create(client, %Types.StoreDomainData{domain: "acme.com"})
+
+      assert_receive {:request, request}
+      assert Jason.decode!(request.body) == %{"domain" => "acme.com"}
+    end
+  end
+
+  describe "webhook scopes" do
+    test "webhooks.create and webhooks.update send the except_projects and except_routes scopes" do
+      client = team_client(json(200, %{data: %{id: "w"}}))
+
+      assert {:ok, _} =
+               Lettermint.Webhooks.create(client, %Types.StoreWebhookData{
+                 name: "All but staging",
+                 url: "https://example.com/hook",
+                 events: ["message.delivered"],
+                 scope: "except_projects",
+                 project_ids: ["p1"]
+               })
+
+      assert_receive {:request, request}
+
+      assert %{"scope" => "except_projects", "project_ids" => ["p1"]} =
+               Jason.decode!(request.body)
+
+      assert {:ok, _} =
+               Lettermint.Webhooks.update(client, "w", %{
+                 scope: "except_routes",
+                 route_ids: ["r1"]
+               })
+
+      assert_receive {:request, request}
+      assert request.method == :put
+      assert Jason.decode!(request.body) == %{"scope" => "except_routes", "route_ids" => ["r1"]}
+    end
+
+    test "webhook deliveries decode the connection_error status" do
+      assert "connection_error" in Types.WebhookDeliveryStatus.values()
+
+      assert {:ok, %Types.WebhookDeliveryData{status: "connection_error"}} =
+               Lettermint.Webhooks.Deliveries.retrieve(
+                 team_client(json(200, %{id: "d", status: "connection_error"})),
+                 "w",
+                 "d"
+               )
+    end
+  end
+
   describe "project tracking domain" do
     defp tracking_domain(overrides \\ %{}) do
       Map.merge(

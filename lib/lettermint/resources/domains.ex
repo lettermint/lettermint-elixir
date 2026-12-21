@@ -184,4 +184,30 @@ defmodule Lettermint.Domains do
       options: options
     })
   end
+
+  @doc """
+  Reactivates an inactive domain. A domain becomes inactive when it is not
+  verified for 30 days: `deactivated_at` then holds the time, Lettermint
+  removes its DKIM records and the domain cannot send. Checking the DNS records
+  of an inactive domain returns a `Lettermint.ConflictError` (409) with the
+  code `"DOMAIN_INACTIVE"`.
+
+  For a domain with managed DKIM, reactivation creates two new DKIM CNAME
+  records: update them in your DNS, because the old targets no longer exist. A
+  domain with a DKIM TXT record keeps its record. The domain then starts
+  verification again, with a new 30 days.
+
+  Calling it for an active domain changes nothing. A domain that cannot be
+  reactivated returns a `Lettermint.ValidationError` (422) with the code
+  `"DOMAIN_REACTIVATION_UNAVAILABLE"`.
+  """
+  @spec reactivate(Client.t(), String.t(), keyword()) ::
+          result(Types.DomainMutationResponse.t())
+  def reactivate(%Client{} = client, domain_id, options \\ []) do
+    Transport.call(client, "POST /domains/{domainId}/reactivate", %{
+      label: "domains.reactivate",
+      path: %{"domainId" => domain_id},
+      options: options
+    })
+  end
 end
